@@ -1,7 +1,10 @@
 // 浣客·表格转稿 —— Figma 主线程：生成表格、填充模板、保存预设
 // 界面（ui.html）把整理好的数据 { columns, rows, flags } 和输出设置发过来，这里只负责往画布上画。
+// 构建成 dist/app.js：既是 dist/code.js 里的内置版本，也是热更新下发的主线程代码（见 src/loader.ts）。
+// __html__ 由启动器传进来（内置版本是安装包的界面，热更新版本是下载的界面）。
 
 import { parseVariant, clean } from "./core.js";
+import { handleAccountMessage } from "./account/main";
 
 const UI_W = 440;
 const UI_H = 720;
@@ -404,6 +407,8 @@ async function selectionInfo() {
 figma.on("selectionchange", async () => post("selection", { selection: await selectionInfo() }));
 
 figma.ui.onmessage = async (msg) => {
+  // rako.im 账号（acct:）由 account/main 处理；热更新（upd:）由启动器自己监听，这里不管
+  if (handleAccountMessage(msg)) return;
   try {
     switch (msg.type) {
       case "init": {

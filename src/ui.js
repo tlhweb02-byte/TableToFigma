@@ -4,6 +4,8 @@ import {
   transform, builtinPresets, normalizePreset, defaultOutput, fileName, isImageUrl, DERIVE_TYPES, RAKO_PRESET_ID, BASIC_PRESET_ID, splitWords,
 } from "./core.js";
 import { rakoComponentRules } from "./rako.js";
+import { initAccount } from "./account/ui";
+import { initUpdater } from "./update/ui";
 
 const $ = (id) => document.getElementById(id);
 const send = (msg) => parent.postMessage({ pluginMessage: msg }, "*");
@@ -31,11 +33,19 @@ function esc(s) {
   return String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 }
 
+// 状态条（样式与妙笔排图一致）：kind 为 ""（提示）、"loading"、"ok"、"err"
+const STATUS = { "": ["info", "i-info"], loading: ["loading", ""], ok: ["success", "i-check"], err: ["error", "i-alert"] };
+let statusKind = "";
 function setStatus(text, kind = "") {
-  const el = $("status");
-  el.textContent = text || "";
-  el.className = `status ${kind}`;
+  const [cls, icon] = STATUS[kind] || STATUS[""];
+  statusKind = text ? kind : "";
+  $("status").className = `status ${cls}`;
+  $("status").hidden = !text;
+  $("status-text").textContent = text || "";
+  $("status-icon").innerHTML = icon ? `<svg class="icon" aria-hidden="true"><use href="#${icon}"/></svg>` : '<span class="spinner" aria-hidden="true"></span>';
 }
+
+const svg = (id) => `<svg class="icon" aria-hidden="true"><use href="#${id}"/></svg>`;
 
 // ---------- 读表格 ----------
 
@@ -70,7 +80,7 @@ function loadBook(name, wb) {
 
 async function readFile(file) {
   try {
-    setStatus(`正在读取 ${file.name}…`);
+    setStatus(`正在读取 ${file.name}…`, "loading");
     const buf = await file.arrayBuffer();
     const isText = /\.(csv|tsv|txt)$/i.test(file.name);
     let wb;
@@ -109,14 +119,14 @@ function sheetCsvUrl(link) {
 async function readGoogle() {
   const info = sheetCsvUrl($("gs").value);
   if (!info) return setStatus("看不懂这个链接：请粘贴浏览器地址栏里 docs.google.com/spreadsheets/d/… 的完整链接", "err");
-  setStatus("正在读取 Google 表格…");
+  setStatus("正在读取 Google 表格…", "loading");
   try {
     const res = await fetch(info.url);
     const text = await res.text();
     if (!res.ok || /^\s*</.test(text)) throw new Error("读不到：表格要设为「知道链接的任何人可查看」，国内网络还需要代理");
     const wb = XLSX.read(text, { type: "string", raw: true });
     loadBook("Google 表格", wb);
-    setStatus("已读取 Google 表格（同一列数字和文字混填时，少数的那种可能读成空，把这些列设成「纯文本」格式即可）");
+    setStatus("已读取 Google 表格（同一列数字和文字混填时，少数的那种可能读成空，把这些列设成「纯文本」格式即可）", "ok");
   } catch (e) {
     setStatus(e.message && e.message.startsWith("读不到") ? e.message : `读取失败：${e.message || e}（可能是网络不通，国内需要代理）`, "err");
   }
@@ -148,11 +158,13 @@ function renderSheetSelect() {
   $("sheet-row").hidden = !b || b.order.length < 2;
   if (b) $("sheet").innerHTML = b.order.map((n) => `<option${n === state.sheet ? " selected" : ""}>${esc(n)}</option>`).join("");
   const info = $("src-info");
+  $("result-card").hidden = !b;
   info.hidden = !b;
   if (b) {
     const g = b.sheets[state.sheet] || [];
     const width = g.reduce((w, r) => Math.max(w, r.length), 0);
-    info.innerHTML = `已读取：<b>${esc(b.name)}</b>${b.order.length > 1 ? ` · ${esc(state.sheet)}` : ""} · 原表 ${g.length} 行 × ${width} 列`;
+    $("src-meta").textContent = b.name;
+    info.innerHTML = `${b.order.length > 1 ? `工作表「${esc(state.sheet)}」 · ` : ""}原表 ${g.length} 行 × ${width} 列`;
   }
 }
 
@@ -161,7 +173,7 @@ function renderResult() {
   const prev = $("preview");
   $("n-rows").textContent = state.result ? state.result.rows.length : 0;
   if (state.error) {
-    box.innerHTML = `<div class="info err">${esc(state.error)}<br><span class="hint">到「② 规则」里调整表头和范围的设置。</span></div>`;
+    box.innerHTML = `<div class="info err">${esc(state.error)}<div class="hint">到「② 规则」里调整表头和范围的设置。</div></div>`;
     prev.hidden = true;
     return;
   }
@@ -173,7 +185,7 @@ function renderResult() {
   const { columns, rows, flags } = state.result;
   const nFlag = Object.keys(flags).length;
   box.innerHTML = `<div class="stats"><span>整理后 <b>${rows.length}</b> 行 × <b>${columns.length}</b> 列</span>${
-    nFlag ? `<span style="color:var(--danger)"><b>${nFlag}</b> 处需要确认（标红）</span>` : ""}</div>`;
+    nFlag ? `<span class="flagged"><b>${nFlag}</b> 处需要确认（标红）</span>` : ""}</div>`;
   const limit = 200;
   const head = `<tr><th class="idx">#</th>${columns.map((c) => `<th>${esc(c)}</th>`).join("")}</tr>`;
   const body = rows.slice(0, limit).map((r, i) =>
@@ -181,7 +193,7 @@ function renderResult() {
       const f = flags[`${i}:${c}`];
       return `<td${f ? ` class="flag" title="${esc(f)}"` : ""}>${esc(r[c])}</td>`;
     }).join("")}</tr>`).join("");
-  prev.innerHTML = `<table>${head}${body}</table>${rows.length > limit ? `<p class="hint" style="padding:4px 8px">只预览前 ${limit} 行，生成时全部处理</p>` : ""}`;
+  prev.innerHTML = `<table>${head}${body}</table>${rows.length > limit ? `<p class="hint" style="padding:4px 8px 6px">只预览前 ${limit} 行，生成时全部处理</p>` : ""}`;
   prev.hidden = false;
 }
 
@@ -240,38 +252,39 @@ function derivedCard(d, i, n) {
   const f = new Set(TYPE_FIELDS[d.type] || []);
   const opt = Object.entries(DERIVE_TYPES).map(([k, v]) => `<option value="${k}"${k === d.type ? " selected" : ""}>${v}</option>`).join("");
   const input = (key, label, ph = "", list = "cols") =>
-    `<label><span>${label}</span><input type="text" data-k="${key}" value="${esc(d[key] ?? "")}" placeholder="${esc(ph)}"${list ? ` list="${list}"` : ""}></label>`;
-  let body = `<div class="row"><label><span>类型</span><select data-k="type">${opt}</select></label>${
+    `<label class="field"><span>${label}</span><input type="text" data-k="${key}" value="${esc(d[key] ?? "")}" placeholder="${esc(ph)}"${list ? ` list="${list}"` : ""}></label>`;
+  let body = `<div class="row"><label class="field"><span>类型</span><select data-k="type">${opt}</select></label>${
     f.has("source") ? input("source", "来源列", "列名") : ""}${input("after", "放在哪列后面", "留空 = 最后")}</div>`;
   if (f.has("feature")) body += `<div class="row">${input("feature", "卖点列（避开卖点里已有的词）", "卖点")}</div>`;
   if (f.has("rules")) {
-    body += `<label><span>规则（一行一条：关键词A|关键词B & 关键词C => 输出值，第一条命中的生效，* 表示其他所有）</span>
-      <textarea data-k="rules" rows="4" placeholder="鞋|靴 & 男 => 男鞋&#10;鞋|靴 => 鞋类&#10;* => 其他">${esc(d.rules || "")}</textarea></label>
-      <label class="check"><input type="checkbox" data-k="caseSensitive"${d.caseSensitive ? " checked" : ""}>区分大小写</label>`;
+    body += `<div class="row"><label class="field"><span>规则</span>
+      <textarea data-k="rules" rows="4" placeholder="鞋|靴 & 男 => 男鞋&#10;鞋|靴 => 鞋类&#10;* => 其他">${esc(d.rules || "")}</textarea></label></div>
+      <p class="hint">一行一条：<code>关键词A|关键词B & 关键词C => 输出值</code>，第一条命中的生效，<code>*</code> 表示其他所有。</p>
+      <label class="check"><input type="checkbox" data-k="caseSensitive"${d.caseSensitive ? " checked" : ""}><span>区分大小写</span></label>`;
   }
   if (f.has("template")) body += `<div class="row">${input("template", "模板（花括号里写列名）", "{名称} · {颜色}", "")}</div>`;
   if (f.has("pattern")) body += `<div class="row">${input("pattern", "正则（取第一个括号里的内容）", "(\\d+)ml", "")}</div>`;
-  if (f.has("max")) body += `<div class="row"><label><span>最多几个字</span><input type="number" data-k="max" min="1" value="${esc(d.max ?? 10)}"></label></div>`;
+  if (f.has("max")) body += `<div class="row"><label class="field"><span>最多几个字</span><input type="number" data-k="max" min="1" value="${esc(d.max ?? 10)}"></label></div>`;
   if (f.has("value")) body += `<div class="row">${input("value", "固定值（也可以用 {列名}）", "", "")}</div>`;
   if (f.has("fallback")) body += `<div class="row">${input("fallback", "都没命中时输出", "留空 = 空白", "")}</div>`;
   if (f.has("flagMiss")) {
     const t = d.type === "shortTitle" ? "品类没认出来时标红，提醒人工确认" : "没命中时标红，提醒人工确认";
-    body += `<label class="check"><input type="checkbox" data-k="flagMiss"${d.flagMiss !== false && (d.type === "shortTitle" || d.flagMiss) ? " checked" : ""}>${t}</label>`;
+    body += `<label class="check"><input type="checkbox" data-k="flagMiss"${d.flagMiss !== false && (d.type === "shortTitle" || d.flagMiss) ? " checked" : ""}><span>${t}</span></label>`;
   }
   if (d.type === "shortTitle") body += `<p class="hint">与 rako.im「表格转化」的中文名称规则相同：性别年龄 + 修饰词 + 品类，6～7 个字。</p>`;
   if (d.type === "rakoComponent") {
-    body += `<p class="hint">与 rako.im「表格转化」的组件示例规则相同（鞋按性别年龄、上装、下装、其余静物）。想改规则：<button class="btn sm" data-act="unpack">转成可编辑的关键词映射</button></p>`;
+    body += `<p class="hint">与 rako.im「表格转化」的组件示例规则相同（鞋按性别年龄、上装、下装、其余静物）。想改规则：<button type="button" class="btn btn-sm" data-act="unpack" style="margin-top:4px">转成可编辑的关键词映射</button></p>`;
   }
-  return `<div class="card" data-i="${i}">
-    <div class="card-h"><input type="text" data-k="name" value="${esc(d.name || "")}" placeholder="新列名" aria-label="新列名">
-      <button class="btn sm ghost" data-act="up" title="上移"${i === 0 ? " disabled" : ""}>↑</button>
-      <button class="btn sm ghost" data-act="down" title="下移"${i === n - 1 ? " disabled" : ""}>↓</button>
-      <button class="btn sm ghost" data-act="del" title="删除">✕</button></div>${body}</div>`;
+  return `<div class="dcard" data-i="${i}">
+    <div class="dcard-h"><input type="text" data-k="name" value="${esc(d.name || "")}" placeholder="新列名" aria-label="新列名">
+      <button type="button" class="icon-btn" data-act="up" title="上移" aria-label="上移"${i === 0 ? " disabled" : ""}>${svg("i-up")}</button>
+      <button type="button" class="icon-btn" data-act="down" title="下移" aria-label="下移"${i === n - 1 ? " disabled" : ""}>${svg("i-down")}</button>
+      <button type="button" class="icon-btn" data-act="del" title="删除" aria-label="删除这一列">${svg("i-trash")}</button></div>${body}</div>`;
 }
 
 function renderDerived() {
   const list = state.preset.derived;
-  $("derived").innerHTML = list.length ? list.map((d, i) => derivedCard(d, i, list.length)).join("") : '<p class="hint">还没有新增列。</p>';
+  $("derived").innerHTML = list.length ? list.map((d, i) => derivedCard(d, i, list.length)).join("") : '<div class="empty">还没有新增列</div>';
 }
 
 function bindOutput() {
@@ -297,7 +310,7 @@ const OUT_FIELDS = {
 
 function renderMode() {
   const mode = state.preset.output.mode || "table";
-  document.querySelectorAll(".seg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
+  document.querySelectorAll(".seg button[data-mode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mode === mode)));
   document.querySelectorAll("[data-for]").forEach((d) => (d.hidden = d.dataset.for !== mode));
   $("grid-row").hidden = state.preset.output.fillTarget === "selection";
   renderGo();
@@ -318,7 +331,7 @@ function renderSelection() {
     : '<span class="hint">模板里没有找到以 # 开头的图层</span>';
   el.className = "info";
   el.innerHTML = `已选中 ${s.count > 1 ? `${s.count} 个图层` : `「${esc(s.name)}」`}<div class="tags">${tags}</div>${
-    s.variants.length ? `<div class="hint" style="margin-top:4px">变体属性：${s.variants.map(esc).join("；")}</div>` : ""}`;
+    s.variants.length ? `<div class="hint" style="margin-top:6px">变体属性：${s.variants.map(esc).join("；")}</div>` : ""}`;
 }
 
 function renderPresets() {
@@ -381,10 +394,10 @@ function closeAsk(ok) {
 function renderGo() {
   const mode = state.preset.output.mode;
   const btn = $("go");
-  btn.textContent = mode === "excel" ? "导出 Excel" : mode === "fill" ? "填充到 Figma" : "生成表格到 Figma";
+  $("go-label").textContent = mode === "excel" ? "导出 Excel" : mode === "fill" ? "填充到 Figma" : "生成表格到 Figma";
   const n = state.result ? state.result.rows.length : 0;
   btn.disabled = state.busy || !n || (mode === "fill" && !state.selection.count);
-  if (!state.busy && !$("status").classList.contains("err") && !$("status").classList.contains("ok")) {
+  if (!state.busy && statusKind !== "err" && statusKind !== "ok" && statusKind !== "loading") {
     setStatus(!state.book ? "先在「① 数据」里读入表格" : !n ? "" : mode === "fill" && !state.selection.count ? "在画布上选中模板后再填充" : "");
   }
 }
@@ -477,14 +490,15 @@ async function collectImages(columns, rows, mode) {
 
 let cancelled = false;
 function progress(done, total, text) {
+  setStatus(`${text}… ${done} / ${total}`, "loading");
   $("bar").hidden = false;
   $("bar").firstElementChild.style.width = `${total ? Math.round((done / total) * 100) : 0}%`;
-  setStatus(`${text}… ${done} / ${total}`);
 }
 
 function setBusy(b) {
   state.busy = b;
   $("cancel").hidden = !b;
+  $("go").classList.toggle("is-loading", b);
   if (!b) $("bar").hidden = true;
   renderGo();
 }
@@ -497,7 +511,7 @@ async function generate() {
   if (mode === "table" && rows.length > 3000) return setStatus("一次最多生成 3000 行表格，请在规则里缩小范围", "err");
   cancelled = false;
   setBusy(true);
-  setStatus("");
+  setStatus(mode === "table" ? "正在生成表格…" : "正在填充模板…", "loading");
   try {
     const { images, failed, total } = await collectImages(columns, rows, mode);
     if (cancelled) throw new Error("已取消");
@@ -517,9 +531,10 @@ let pendingImageNote = "";
 
 function wire() {
   // 页签
-  document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click", () => {
-    document.querySelectorAll("nav button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll(".tabs button").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
     ["data", "rules", "output"].forEach((t) => ($(`tab-${t}`).hidden = t !== b.dataset.tab));
+    document.querySelector("main").scrollTop = 0;
   }));
 
   // 读文件
@@ -555,7 +570,7 @@ function wire() {
     touch(0);
   });
   $("derived").addEventListener("input", (e) => {
-    const card = e.target.closest(".card");
+    const card = e.target.closest(".dcard");
     const k = e.target.dataset.k;
     if (!card || !k) return;
     const d = state.preset.derived[+card.dataset.i];
@@ -569,7 +584,7 @@ function wire() {
   $("derived").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-act]");
     if (!btn) return;
-    const i = +btn.closest(".card").dataset.i;
+    const i = +btn.closest(".dcard").dataset.i;
     const list = state.preset.derived;
     const act = btn.dataset.act;
     if (act === "del") list.splice(i, 1);
@@ -581,7 +596,7 @@ function wire() {
   });
 
   // 输出
-  document.querySelectorAll(".seg button").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll(".seg button[data-mode]").forEach((b) => b.addEventListener("click", () => {
     state.preset.output.mode = b.dataset.mode;
     renderMode();
     state.dirty = true;
@@ -620,7 +635,10 @@ function wire() {
     send({ type: "last-preset", id: p.id });
     send({ type: "notify", text: `已另存为「${name}」` });
   }));
-  $("p-more").addEventListener("click", () => { $("p-menu").hidden = !$("p-menu").hidden; });
+  $("p-more").addEventListener("click", () => {
+    $("p-menu").hidden = !$("p-menu").hidden;
+    $("p-more").setAttribute("aria-expanded", String(!$("p-menu").hidden));
+  });
   $("p-rename").addEventListener("click", () => ask("重命名预设", state.preset.name, (name) => {
     const p = state.userPresets.find((x) => x.id === state.presetId);
     if (!p) return;
@@ -716,6 +734,10 @@ window.onmessage = (event) => {
 };
 
 state.preset = clone(builtinPresets()[0]);
+// 登录（rako.im 账号，登录后才显示插件功能）、热更新：与浣客·妙笔排图、图层搬家同一套
+initAccount();
+initUpdater();
+document.querySelector("#go .kbd").textContent = /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘↵" : "Ctrl+↵";
 wire();
 bindRange();
 renderDerived();
