@@ -1,0 +1,16 @@
+{
+  "name": "rako-table-to-figma",
+  "version": "1.0.0",
+  "private": true,
+  "description": "浣客·表格转稿：Excel / CSV / Google 表格按自定义规则整理后，一键生成 Figma 表格或批量填充设计模板",
+  "license": "MIT",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "type": "module"
+}

@@ -1,0 +1,13 @@
+{
+  "name": "浣客·表格转稿",
+  "id": "rako-table-to-figma",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "ui": "dist/ui.html",
+  "editorType": ["figma"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": ["*"],
+    "reasoning": "读取用户自己填写的 Google 表格链接，以及表格里图片地址指向的商品图（地址由用户的表格决定，无法预先列出域名）。"
+  }
+}
