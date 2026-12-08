@@ -287,8 +287,9 @@
   .status {
     display: flex; align-items: flex-start; gap: var(--space-2);
     padding: var(--space-2) var(--space-3); border-radius: var(--radius);
-    background: var(--bg-subtle); color: var(--text); white-space: pre-line;
+    background: var(--bg-subtle); color: var(--text);
   }
+  #status-text { white-space: pre-line; }
   .status .status-icon { display: inline-flex; margin-top: 1px; }
   .status .status-body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
   .status.info, .status.loading { background: var(--bg-info); }
